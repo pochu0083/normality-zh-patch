@@ -18,7 +18,8 @@
 
 ### 打包版（推薦）
 
-把 `NormalityZH.exe` 放進遊戲根目錄（含 `Normality\` 與 `CD\` 的那層）雙擊執行。
+到本專案的 [Releases](../../releases) 頁面下載 `NormalityZH.exe`，放進遊戲根目錄
+（含 `Normality\` 與 `CD\` 的那層）雙擊執行即可（單一檔案，已內含 ffmpeg，不需另裝 Python）。
 
 ### 原始碼版
 
@@ -38,9 +39,14 @@ python patch_normality.py <遊戲根目錄>
 
 ```
 pip install pyinstaller numpy imageio-ffmpeg
-pyinstaller --onefile --add-data "data;data" --add-data "engine;engine" ^
-    --name NormalityZH patch_normality.py
+pyinstaller --onefile --name NormalityZH ^
+    --add-data "data;data" --add-data "engine;engine" ^
+    --collect-all imageio_ffmpeg ^
+    patch_normality.py
 ```
+
+`--collect-all imageio_ffmpeg` 會把 ffmpeg 執行檔一起打包進去，成品才能離線重編影片
+（少了它，打包出來的 EXE 會在影片步驟找不到 ffmpeg）。成品約 50MB，在 `dist\` 下。
 
 ## 專案內容
 

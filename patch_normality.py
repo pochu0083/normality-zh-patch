@@ -14,9 +14,13 @@
 """
 import sys, os, json, base64, hashlib, shutil, struct
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, 'data')
-sys.path.insert(0, os.path.join(HERE, 'engine'))
+# When frozen by PyInstaller (onefile), our bundled data/engine live in the temp extraction dir
+# (sys._MEIPASS), while the game to patch is wherever the .exe was dropped (dirname of the exe).
+FROZEN = getattr(sys, 'frozen', False)
+BUNDLE = getattr(sys, '_MEIPASS', None) or os.path.dirname(os.path.abspath(__file__))
+APPDIR = os.path.dirname(sys.executable) if FROZEN else BUNDLE   # where to look for the game
+DATA = os.path.join(BUNDLE, 'data')
+sys.path.insert(0, os.path.join(BUNDLE, 'engine'))
 import langdat, mgl
 import gdvcodec as gc, gdvgame8 as gg, gdvlz8 as lz
 
@@ -38,7 +42,7 @@ def backup(p):
 
 # --------------------------------------------------------------------------- game dir discovery
 def find_root(arg):
-    cands = [arg] if arg else [os.getcwd(), HERE]
+    cands = [arg] if arg else [os.getcwd(), APPDIR]
     for c in cands:
         for root in (c, os.path.join(c, '..')):
             root = os.path.abspath(root)
@@ -254,4 +258,10 @@ def main():
     print('（還原原版：把各個 .zhbak 檔改回原檔名即可。）')
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        # Packaged (double-clicked) EXE: keep the console open so the result is readable.
+        if FROZEN:
+            try: input('\n按 Enter 鍵結束。')
+            except EOFError: pass

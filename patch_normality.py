@@ -21,7 +21,7 @@ BUNDLE = getattr(sys, '_MEIPASS', None) or os.path.dirname(os.path.abspath(__fil
 APPDIR = os.path.dirname(sys.executable) if FROZEN else BUNDLE   # where to look for the game
 DATA = os.path.join(BUNDLE, 'data')
 sys.path.insert(0, os.path.join(BUNDLE, 'engine'))
-import langdat, mgl
+import langdat, mgl, iso9660 as iso
 import gdvcodec as gc, gdvgame8 as gg, gdvlz8 as lz
 
 def load(name):
@@ -175,12 +175,36 @@ def main():
     hashes = load('hashes.json')
     print('遊戲目錄：%s' % root)
 
+    # Videos: a full GOG install keeps them inside Normality\NORMAL.GOG (an ISO the game mounts as
+    # the CD). The dev layout instead has them loose under CD\GDV\INTRO\. Detect which we're on.
+    VID_RELS = [r for r in hashes['input'] if r.startswith('CD/GDV/INTRO/')]
+    VID_NAMES = [os.path.basename(r)[:-4] for r in VID_RELS]
+    ISO_PATH  = os.path.join(game, 'NORMAL.GOG')
+    UNDO_PATH = ISO_PATH + '.zhundo'
+    loose1 = os.path.join(root, 'CD', 'GDV', 'INTRO', VID_NAMES[0] + '.GDV')
+    iso_mode = (not os.path.exists(loose1)) and os.path.exists(ISO_PATH)
+    if not iso_mode and not os.path.exists(loose1):
+        die('找不到影片：需要 Normality\\NORMAL.GOG（GOG 完整版）或 CD\\GDV\\INTRO\\ 資料夾。')
+    # Re-running on an already-patched image: revert the ISO to pristine first, so verification and
+    # re-burning start clean (the undo sidecar makes this a tiny, exact revert -- no 430MB backup).
+    if iso_mode and os.path.exists(UNDO_PATH):
+        print('偵測到先前的影片修補，先還原 NORMAL.GOG 為原始狀態 ...')
+        iso.restore(ISO_PATH, UNDO_PATH)
+    if iso_mode:
+        iso_recs = iso.find_files(ISO_PATH, [n + '.GDV' for n in VID_NAMES])
+
     # ---- 0. verify every input --------------------------------------------------------------
     print('\n[1/6] 驗證原版檔案（SHA-256）...')
     for rel, want in hashes['input'].items():
+        if rel in VID_RELS and iso_mode:                        # video: hash its extent in the ISO
+            r = iso_recs.get(os.path.basename(rel).upper())
+            if not r:
+                die('NORMAL.GOG 內找不到 %s' % os.path.basename(rel))
+            got = sha_bytes(iso.read_extent(ISO_PATH, r['lba'], r['size']))
+            if got != want:
+                die('NORMAL.GOG 內的 %s 與 GOG 原版不符（版本不同？）' % os.path.basename(rel))
+            print('   OK  %s（NORMAL.GOG 內）' % rel); continue
         p = os.path.join(root, rel.replace('/', os.sep))
-        if rel == 'CD/GDV/INTRO/INTRO1.GDV' and not os.path.exists(p):
-            die('找不到 %s -- 需要 GOG 版且 CD 內容為資料夾形式' % rel)
         if not os.path.exists(p):
             die('缺少檔案：%s' % rel)
         got = sha(p)
@@ -225,14 +249,25 @@ def main():
     # ---- 4. videos --------------------------------------------------------------------------
     print('[5/6] 重新編碼開場影片（燒錄字幕，約需數分鐘）...')
     subs = load('subtitles.json')
+    burned = {}
     for name, caps in subs.items():
-        p = os.path.join(root, 'CD', 'GDV', 'INTRO', name + '.GDV')
-        backup(p)
-        src = p + '.zhbak'
         print('   %s ...' % name, end='', flush=True)
-        out = burn(src, caps)
-        open(p, 'wb').write(out)
+        if iso_mode:                                  # source = the pristine extent inside the ISO
+            r = iso_recs[name.upper() + '.GDV']
+            tmp = os.path.join(game, '_zhtmp.gdv')
+            open(tmp, 'wb').write(iso.read_extent(ISO_PATH, r['lba'], r['size']))
+            out = burn(tmp, caps); os.remove(tmp)
+        else:                                         # loose CD folder: back up, burn from backup
+            p = os.path.join(root, 'CD', 'GDV', 'INTRO', name + '.GDV')
+            backup(p)
+            out = burn(p + '.zhbak', caps)
+            open(p, 'wb').write(out)
+        burned[name] = out
         print(' 完成（%d bytes）' % len(out))
+    if iso_mode:                                      # splice all 5 subtitled videos into NORMAL.GOG
+        print('   寫回 NORMAL.GOG（就地替換，可用 .zhundo 還原）...', end='', flush=True)
+        iso.patch(ISO_PATH, {n + '.GDV': b for n, b in burned.items()}, UNDO_PATH)
+        print(' 完成')
 
     # ---- 5. CONFIG.INI + verify -------------------------------------------------------------
     print('[6/6] 設定 Language=Chinese 並驗證輸出 ...')
@@ -246,16 +281,26 @@ def main():
             if not n: txt2 = txt.rstrip() + '\r\nLanguage=Chinese\r\n'
             open(cfg, 'w', encoding='ascii', errors='replace', newline='').write(txt2)
     ok = True
+    iso_out = iso.find_files(ISO_PATH, [n + '.GDV' for n in VID_NAMES]) if iso_mode else {}
     for rel, want in hashes['output'].items():
-        p = os.path.join(root, rel.replace('/', os.sep))
-        got = sha(p)
+        if rel in VID_RELS and iso_mode:              # verify by reading the spliced extent back
+            r = iso_out[os.path.basename(rel).upper()]
+            got = sha_bytes(iso.read_extent(ISO_PATH, r['lba'], r['size']))
+            label = rel + '（NORMAL.GOG 內）'
+        else:
+            got = sha(os.path.join(root, rel.replace('/', os.sep)))
+            label = rel
         st = 'OK ' if got == want else '!!MISMATCH'
         if got != want: ok = False
-        print('   %s %s' % (st, rel))
+        print('   %s %s' % (st, label))
     if not ok:
-        die('輸出驗證失敗 -- 請回報問題。可用 .zhbak 檔案還原原版。')
+        die('輸出驗證失敗 -- 請回報問題。可用 .zhbak / .zhundo 還原原版。')
     print('\n完成！所有輸出與開發版位元組完全一致。用 GOG 內建 DOSBox 直接啟動即可。')
-    print('（還原原版：把各個 .zhbak 檔改回原檔名即可。）')
+    if iso_mode:
+        print('（還原原版：把各個 .zhbak 檔改回原檔名；影片還原見 NORMAL.GOG.zhundo — '
+              '重新執行本程式會自動先還原，或用 GOG 內建「驗證/修復」重下 NORMAL.GOG。）')
+    else:
+        print('（還原原版：把各個 .zhbak 檔改回原檔名即可。）')
 
 if __name__ == '__main__':
     try:

@@ -16,7 +16,6 @@ PROJ = os.path.dirname(HERE)
 DEV  = os.path.dirname(PROJ)                    # dev repo root
 GH   = os.path.join(DEV, 'ghidra_headless')
 GAME = os.path.join(DEV, 'Normality')
-CDGDV= os.path.join(DEV, 'CD', 'GDV')
 DATA = os.path.join(PROJ, 'data')
 sys.path.insert(0, os.path.join(PROJ, 'engine'))
 sys.path.insert(0, GH)
@@ -84,31 +83,11 @@ def main():
               sum(len(base64.b64decode(v)) for _, v in fonts[rel])))
     json.dump(fonts, open(os.path.join(DATA, 'menu_fonts.json'), 'w'))
 
-    # ---- 4. subtitles: caption timings + text --------------------------------------------------
-    import subtitle_build as sb
-    import numpy as np
-    vids = {}
-    for name in ('INTRO1', 'INTRO2', 'INTRO3', 'ONEDAY', 'CREDITS'):
-        vids[name] = [{'s': s, 'e': e, 'lines': lines} for s, e, lines in sb.get_subs(name)]
-        hashes['input']['CD/GDV/INTRO/%s.GDV' % name] = sha(os.path.join(GH, 'gdv_orig', name + '.GDV'))
-        hashes['output']['CD/GDV/INTRO/%s.GDV' % name] = sha(os.path.join(CDGDV, 'INTRO', name + '.GDV'))
-        print('%-7s: %d captions' % (name, len(vids[name])))
-    json.dump(vids, open(os.path.join(DATA, 'subtitles.json'), 'w'), ensure_ascii=False, indent=1)
-
-    # ---- 5. glyph masks used by the captions (palette-independent, so no fonts/PIL at patch time)
-    chars = sorted({ch for caps in vids.values() for c in caps for ln in c['lines'] for ch in ln})
-    glyphs = {}
-    for ch in chars:
-        g, adv = sb._glyph(ch)                             # bool 16xW + advance
-        glyphs[ch] = {'adv': int(adv), 'w': int(g.shape[1]), 'h': int(g.shape[0]),
-                      'bits': b64(np.packbits(g, axis=1).tobytes())}
-    json.dump(glyphs, open(os.path.join(DATA, 'sub_glyphs.json'), 'w'), ensure_ascii=False)
-    print('sub_glyphs.json: %d glyphs' % len(glyphs))
-
-    # ---- 6. render params (must mirror subtitle_build constants) -------------------------------
-    json.dump({'SUB_XS': sb.SUB_XS, 'SUB_YS': sb.SUB_YS, 'SUB_LINEGAP': sb.SUB_LINEGAP,
-               'SUB_OUTLINE': sb.SUB_OUTLINE, 'BOTTOM_MARGIN': sb.BOTTOM_MARGIN},
-              open(os.path.join(DATA, 'render_params.json'), 'w'))
+    # ---- 4. (videos: none) ---------------------------------------------------------------------
+    # Native-subs scope: intro subtitles are drawn by the ENGINE (enabled by the exe patch, text
+    # from LANGTC.DAT). Videos and NORMAL.GOG are never touched, so no video data ships. The full
+    # burn-in pipeline (subtitles.json / sub_glyphs.json / render_params.json + GDV re-encode)
+    # lives on the `burn-in` branch.
 
     json.dump(hashes, open(os.path.join(DATA, 'hashes.json'), 'w'), indent=1)
     print('hashes.json written')

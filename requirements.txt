@@ -1,1 +1,2 @@
-# 純標準函式庫 -- 不需安裝任何套件 / pure stdlib, nothing to install
+numpy
+imageio-ffmpeg
